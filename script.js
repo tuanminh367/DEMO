@@ -1,8 +1,11 @@
 "use strict";
 
-const STORAGE_KEY = "eduvibePhysicsProgress";
+const LEGACY_PROGRESS_STORAGE_KEY = "eduvibePhysicsProgress";
+const ACCOUNT_PROGRESS_STORAGE_KEY_PREFIX = "eduvibePhysicsProgress:";
 const ACCOUNTS_STORAGE_KEY = "eduvibePhysicsAccounts";
 const AUTH_SESSION_KEY = "eduvibePhysicsSession";
+const LEGACY_QUIZ_ATTEMPTS_STORAGE_KEY = "eduvibeQuizAttempts";
+const QUIZ_ATTEMPTS_STORAGE_KEY_PREFIX = "eduvibeQuizAttempts:";
 const PASSWORD_HASH_ITERATIONS = 210000;
 const AUTH_CRYPTO_ERROR = "Mã hóa mật khẩu không khả dụng trong trình duyệt này.";
 const QUIZ_DURATION_SECONDS = 20 * 60;
@@ -86,19 +89,24 @@ physicsLessons.forEach(lesson => {
 });
 const categories = ["Tất cả", ...new Set(physicsLessons.map(lesson => lesson.category))];
 const emptyProgress = () => ({ completed: [], bestScores: {}, recent: [], scoreScale: QUIZ_MAX_SCORE });
-let progress = loadProgress();
+let progress = emptyProgress();
 let activeFilter = "Tất cả";
 let currentPage = null;
 let currentAccount = null;
+let progressOwnerId = null;
 let currentLesson = null;
 let quizAnswers = { multipleChoice: [], trueFalse: [], shortAnswer: [] };
 let quizScore = null;
-let quizStarted = false;
-let quizTimedOut = false;
+let quizStatus = "not_started";
+let quizEndReason = null;
 let quizTimeRemaining = QUIZ_DURATION_SECONDS;
 let quizDeadline = null;
 let quizStartedAt = null;
 let quizElapsedSeconds = 0;
+let quizAttemptId = null;
+let quizAttemptRecords = {};
+let quizAttemptStorageWritable = true;
+let quizStorageWarningShown = false;
 let quizTimerInterval = null;
 let motionFrame = null;
 let motionElapsed = 0;
@@ -315,50 +323,87 @@ const simulationDefinitions = {
   }
 };
 
-function loadProgress() {
+function normalizeProgress(parsed) {
+  if (!parsed || !Array.isArray(parsed.completed) || !Array.isArray(parsed.recent) ||
+      typeof parsed.bestScores !== "object" || parsed.bestScores === null ||
+      Array.isArray(parsed.bestScores)) {
+    throw new Error("Dữ liệu tiến độ không đúng định dạng.");
+  }
+  const validLessonIds = new Set(physicsLessons.map(lesson => lesson.id));
+  const storedScoreScale = parsed.scoreScale === QUIZ_MAX_SCORE ? QUIZ_MAX_SCORE : 20;
+  const bestScores = Object.keys(parsed.bestScores)
+    .filter(id => validLessonIds.has(id))
+    .reduce((scores, id) => {
+      const score = parsed.bestScores[id];
+      if (typeof score === "number" && Number.isFinite(score) && score >= 0) {
+        const scoreOnTen = storedScoreScale === QUIZ_MAX_SCORE ? score : score / 2;
+        scores[id] = Math.min(QUIZ_MAX_SCORE, Math.round(scoreOnTen * 10) / 10);
+      }
+      return scores;
+    }, {});
+  return {
+    completed: [...new Set(parsed.completed.filter(id => validLessonIds.has(id)))],
+    bestScores,
+    recent: [...new Set(parsed.recent.filter(id => validLessonIds.has(id)))].slice(0, 5),
+    scoreScale: QUIZ_MAX_SCORE
+  };
+}
+
+function loadProgress(accountId) {
+  if (!accountId) return emptyProgress();
+  let serialized;
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (!saved) return emptyProgress();
-    const parsed = JSON.parse(saved);
-    if (!parsed || !Array.isArray(parsed.completed) || !Array.isArray(parsed.recent) ||
-        typeof parsed.bestScores !== "object" || parsed.bestScores === null ||
-        Array.isArray(parsed.bestScores)) {
-      throw new Error("Dữ liệu tiến độ không đúng định dạng.");
-    }
-    const validLessonIds = new Set(physicsLessons.map(lesson => lesson.id));
-    const storedScoreScale = parsed.scoreScale === QUIZ_MAX_SCORE ? QUIZ_MAX_SCORE : 20;
-    const bestScores = Object.keys(parsed.bestScores)
-      .filter(id => validLessonIds.has(id))
-      .reduce((scores, id) => {
-        const score = parsed.bestScores[id];
-        if (typeof score === "number" && Number.isFinite(score) && score >= 0) {
-          const scoreOnTen = storedScoreScale === QUIZ_MAX_SCORE ? score : score / 2;
-          scores[id] = Math.min(QUIZ_MAX_SCORE, Math.round(scoreOnTen * 10) / 10);
-        }
-        return scores;
-      }, {});
-    return {
-      completed: [...new Set(parsed.completed.filter(id => validLessonIds.has(id)))],
-      bestScores,
-      recent: [...new Set(parsed.recent.filter(id => validLessonIds.has(id)))].slice(0, 5),
-      scoreScale: QUIZ_MAX_SCORE
-    };
+    serialized = localStorage.getItem(getAccountProgressStorageKey(accountId));
+    if (!serialized) return emptyProgress();
+    return normalizeProgress(JSON.parse(serialized));
   } catch (error) {
     console.error("Không thể đọc tiến độ đã lưu.", error);
-    window.addEventListener("DOMContentLoaded", () => {
-      showNotice("Không đọc được tiến độ cũ. Bạn có thể tiếp tục học và tạo tiến độ mới trên thiết bị này.");
-    }, { once: true });
+    showNotice("Không đọc được tiến độ của tài khoản này. Dữ liệu cũ vẫn được giữ nguyên.");
     return emptyProgress();
   }
 }
 
 function saveProgress() {
+  if (!currentAccount || progressOwnerId !== currentAccount.id) {
+    if (currentAccount) {
+      console.error("Không thể lưu tiến độ: chủ sở hữu của state hiện tại chưa được xác nhận.");
+    }
+    return;
+  }
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+    const accountProgress = {
+      completed: [...progress.completed],
+      bestScores: { ...progress.bestScores },
+      recent: [...progress.recent],
+      scoreScale: QUIZ_MAX_SCORE
+    };
+    localStorage.setItem(getAccountProgressStorageKey(currentAccount.id), JSON.stringify(accountProgress));
   } catch (error) {
     console.error("Không thể lưu tiến độ học tập.", error);
-    showNotice("Trình duyệt không lưu được tiến độ. Nội dung hiện tại vẫn dùng được trong phiên này.");
+    showNotice("Trình duyệt không thể lưu tiến độ của tài khoản này. Dữ liệu khác vẫn được giữ nguyên.");
   }
+}
+
+function getAccountProgressStorageKey(accountId) {
+  return `${ACCOUNT_PROGRESS_STORAGE_KEY_PREFIX}${encodeURIComponent(accountId)}`;
+}
+
+function getQuizAttemptsStorageKey(accountId) {
+  return `${QUIZ_ATTEMPTS_STORAGE_KEY_PREFIX}${encodeURIComponent(accountId || "guest")}`;
+}
+
+function warnAboutUnassignedLegacyData() {
+  let hasLegacyData;
+  try {
+    hasLegacyData = localStorage.getItem(LEGACY_PROGRESS_STORAGE_KEY) !== null ||
+      localStorage.getItem(LEGACY_QUIZ_ATTEMPTS_STORAGE_KEY) !== null;
+  } catch (error) {
+    console.error("Không thể kiểm tra dữ liệu tiến độ phiên bản cũ.", error);
+    return;
+  }
+  if (!hasLegacyData) return;
+  console.info("EduVibe giữ nguyên nhưng bỏ qua dữ liệu học tập cũ chưa gắn với tài khoản.");
+  showNotice("Tiến độ cũ chưa xác định được chủ tài khoản nên được giữ riêng, không áp dụng cho tài khoản hiện tại.");
 }
 
 function formatNumber(value) {
@@ -515,12 +560,13 @@ function renderAccountState() {
 }
 
 function initializeAuth() {
+  let sessionId = null;
   try {
-    const sessionId = localStorage.getItem(AUTH_SESSION_KEY);
-    if (sessionId) {
-      currentAccount = readAccounts().find(account => account.id === sessionId) || null;
-      if (!currentAccount) localStorage.removeItem(AUTH_SESSION_KEY);
-    }
+    sessionId = localStorage.getItem(AUTH_SESSION_KEY);
+    currentAccount = sessionId
+      ? readAccounts().find(account => account.id === sessionId) || null
+      : null;
+    if (sessionId && !currentAccount) localStorage.removeItem(AUTH_SESSION_KEY);
   } catch (error) {
     currentAccount = null;
     try {
@@ -531,6 +577,9 @@ function initializeAuth() {
     console.error("Không thể khôi phục trạng thái đăng nhập.", error);
     showNotice(error.message || "Không thể khôi phục trạng thái đăng nhập.");
   }
+  progressOwnerId = currentAccount ? currentAccount.id : null;
+  progress = loadProgress(progressOwnerId);
+  quizAttemptRecords = loadQuizAttemptRecords(progressOwnerId);
   renderAccountState();
 }
 
@@ -624,8 +673,7 @@ async function loginAccount() {
     } catch (error) {
       throw new Error("Không thể lưu trạng thái đăng nhập trong trình duyệt.");
     }
-    currentAccount = account;
-    renderAccountState();
+    activateAccount(account);
     document.querySelector("#authDialog").close();
     document.querySelector("#loginForm").reset();
     showNotice(`Xin chào, ${account.displayName}!`);
@@ -643,9 +691,54 @@ function logoutAccount() {
     showNotice("Không thể đăng xuất khỏi bộ nhớ trình duyệt. Hãy thử lại.");
     return;
   }
-  currentAccount = null;
-  renderAccountState();
+  activateAccount(null);
   showNotice("Bạn đã đăng xuất.");
+}
+
+function activateAccount(account) {
+  const previousOwnerId = currentAccount ? currentAccount.id : null;
+  const nextOwnerId = account ? account.id : null;
+  if (previousOwnerId !== nextOwnerId && quizStatus === "in_progress") {
+    finishQuiz("exited", "account_switch", { render: false });
+  }
+  currentAccount = account;
+  progressOwnerId = nextOwnerId;
+  progress = loadProgress(nextOwnerId);
+  quizAttemptRecords = loadQuizAttemptRecords(nextOwnerId);
+  resetQuizStateForCurrentOwner();
+  renderAccountState();
+  refreshProgressViews();
+}
+
+function handleStorageChange(event) {
+  if (event.key === AUTH_SESSION_KEY) {
+    let account = null;
+    try {
+      if (event.newValue) {
+        account = readAccounts().find(item => item.id === event.newValue) || null;
+      }
+    } catch (error) {
+      console.error("Không thể đồng bộ tài khoản từ tab khác.", error);
+      showNotice("Không thể xác nhận tài khoản đã đổi. Đã ẩn tiến độ cá nhân để bảo vệ dữ liệu.");
+    }
+    if (event.newValue && !account) {
+      showNotice("Phiên đăng nhập ở tab khác không hợp lệ. Tiến độ cá nhân đã được xóa khỏi màn hình.");
+    }
+    activateAccount(account);
+    return;
+  }
+
+  if (!currentAccount || progressOwnerId !== currentAccount.id) return;
+  if (event.key === getAccountProgressStorageKey(currentAccount.id)) {
+    progress = loadProgress(currentAccount.id);
+    refreshProgressViews();
+    return;
+  }
+  if (event.key === getQuizAttemptsStorageKey(currentAccount.id) && quizStatus !== "in_progress") {
+    quizAttemptRecords = loadQuizAttemptRecords(currentAccount.id);
+    resetQuizStateForCurrentOwner();
+    if (currentPage !== "exercises") return;
+  }
 }
 
 function progressPercent() {
@@ -745,10 +838,35 @@ function isMultipleChoiceOnlyQuiz(lesson) {
   return lesson.questions.length > 0 && lesson.trueFalse.length === 0 && lesson.shortAnswer.length === 0;
 }
 
+function getQuizAnswerStats(lesson) {
+  const stats = { correct: 0, wrong: 0, unanswered: 0, total: 0 };
+  const addAnswer = (answered, correct) => {
+    stats.total += 1;
+    if (!answered) stats.unanswered += 1;
+    else if (correct) stats.correct += 1;
+    else stats.wrong += 1;
+  };
+  lesson.questions.forEach((question, index) => {
+    const answer = quizAnswers.multipleChoice[index];
+    addAnswer(answer !== null && answer !== undefined, question.correct === answer);
+  });
+  lesson.trueFalse.forEach((group, groupIndex) => {
+    group.statements.forEach((statement, statementIndex) => {
+      const answer = quizAnswers.trueFalse[groupIndex][statementIndex];
+      addAnswer(answer !== null && answer !== undefined, statement.answer === answer);
+    });
+  });
+  lesson.shortAnswer.forEach((question, index) => {
+    const answer = quizAnswers.shortAnswer[index];
+    addAnswer(answer.trim().length > 0, isShortAnswerCorrect(question, answer));
+  });
+  return stats;
+}
+
 function renderQuiz(lesson) {
   const multipleChoiceOnly = isMultipleChoiceOnlyQuiz(lesson);
   const quizCount = multipleChoiceOnly ? `${lesson.questions.length} câu trắc nghiệm` : "20 mục đánh giá";
-  if (!quizStarted && quizScore === null) {
+  if (quizStatus === "not_started") {
     return `
       <div class="quiz-start-card">
         <span class="quiz-start-icon" aria-hidden="true">⏱</span>
@@ -825,17 +943,24 @@ function renderQuiz(lesson) {
   const shortAnswerSection = lesson.shortAnswer.length ? `
     <h3 class="quiz-subheading">C. Trả lời ngắn (${lesson.shortAnswer.length} câu · đáp án bằng số)</h3>
     <div class="short-answer-list">${shortAnswers}</div>` : "";
-  const correctCount = lesson.questions.reduce((count, question, index) =>
-    count + (question.correct === quizAnswers.multipleChoice[index] ? 1 : 0), 0);
+  const answerStats = quizScore === null ? null : getQuizAnswerStats(lesson);
+  const resultStatus = quizStatus === "exited"
+    ? "Đã kết thúc do thoát giữa chừng"
+    : quizStatus === "time_up" ? "Hết thời gian" : "Đã nộp bài";
   const result = quizScore === null ? "" : `
     <section class="quiz-result" aria-labelledby="quizResultTitle">
       <h3 id="quizResultTitle" tabindex="-1">Kết quả: ${formatNumber(quizScore)}/10 điểm</h3>
-      <p>${quizScore === QUIZ_MAX_SCORE ? "Xuất sắc! Bạn đã nắm chắc các ý chính." : "Bài học đã được ghi nhận. Hãy xem giải thích để củng cố kiến thức."}</p>
-      ${multipleChoiceOnly ? `<div class="quiz-result-stats">
-        <div><span>Câu đúng</span><strong>${correctCount}/${lesson.questions.length}</strong></div>
-        <div><span>Tỉ lệ chính xác</span><strong>${formatNumber(correctCount / lesson.questions.length * 100)}%</strong></div>
+      <p>${quizStatus === "exited"
+    ? "Bạn đã kết thúc bài làm do thoát khỏi bài kiểm tra."
+    : quizScore === QUIZ_MAX_SCORE ? "Xuất sắc! Bạn đã nắm chắc các ý chính." : "Bài đã kết thúc. Hãy xem giải thích để củng cố kiến thức."}</p>
+      <div class="quiz-result-stats">
+        <div><span>Câu đúng</span><strong>${answerStats.correct}/${answerStats.total}</strong></div>
+        <div><span>Câu sai</span><strong>${answerStats.wrong}</strong></div>
+        <div><span>Chưa trả lời</span><strong>${answerStats.unanswered}</strong></div>
+        <div><span>Tỉ lệ chính xác</span><strong>${formatNumber(answerStats.correct / answerStats.total * 100)}%</strong></div>
         <div><span>Thời gian đã dùng</span><strong>${formatQuizTime(quizElapsedSeconds)}</strong></div>
-      </div>` : ""}
+        <div><span>Trạng thái</span><strong>${resultStatus}</strong></div>
+      </div>
       <div class="answer-explanations">
         ${lesson.questions.length ? `<h4>Trắc nghiệm</h4>${lesson.questions.map((question, index) => `<article class="answer-explanation">
           <strong>Câu ${question.sourceNumber || index + 1}: ${question.options[question.correct]}</strong><p>${question.explanation}</p>
@@ -856,12 +981,14 @@ function renderQuiz(lesson) {
           <span class="section-kicker">${quizScore === null ? "Đang làm bài" : "Đã kết thúc"}</span>
           <h3>${quizScore === null ? "Tập trung hoàn thành các câu hỏi" : "Kết quả bài tập"}</h3>
         </div>
-        <div class="quiz-timer" data-timer-state="${quizTimerState()}" role="timer" aria-label="Thời gian còn lại">
-          <span>Thời gian còn lại</span>
-          <strong data-quiz-timer>${formatQuizTime(quizTimeRemaining)}</strong>
+        <div class="quiz-timer" data-timer-state="${quizTimerState()}" role="timer"
+          aria-label="${quizStatus === "in_progress" ? "Thời gian còn lại" : "Thời gian đã dùng"}">
+          <span>${quizStatus === "in_progress" ? "Thời gian còn lại" : "Thời gian đã dùng"}</span>
+          <strong data-quiz-timer>${formatQuizTime(quizStatus === "in_progress" ? quizTimeRemaining : quizElapsedSeconds)}</strong>
         </div>
       </div>
       <p class="quiz-timer-message" data-quiz-timer-message data-timer-state="${quizTimerState()}" aria-live="polite">${quizTimerMessage()}</p>
+      ${result}
       <div class="quiz-heading">
         <div><span class="section-kicker">Tự kiểm tra</span><h2 id="quizTitle" tabindex="-1">Bạn đã hiểu đến đâu?</h2></div>
         <span class="quiz-count">${quizCount}</span>
@@ -871,11 +998,11 @@ function renderQuiz(lesson) {
       ${trueFalseSection}
       ${shortAnswerSection}
       <p class="quiz-status" id="quizStatus" role="status"></p>
-      ${result}
       <div class="quiz-actions">
         ${quizScore === null
           ? '<button class="primary-button" type="button" data-submit-quiz>Nộp bài</button>'
-          : '<button class="secondary-button" type="button" data-retry-quiz>Làm lại</button>'}
+          : `${quizStatus === "exited" ? '<button class="secondary-button" type="button" data-view-results>Xem kết quả</button>' : ""}
+            <button class="secondary-button" type="button" data-retry-quiz>${quizStatus === "exited" ? "Làm lại bài" : "Làm lại"}</button>`}
       </div>
     </div>
   `;
@@ -894,8 +1021,9 @@ function quizTimerState() {
 }
 
 function quizTimerMessage() {
-  if (quizTimedOut) return "Hết giờ! Hệ thống đã tự động nộp bài.";
-  if (quizScore !== null) return "Bài đã được nộp. Đồng hồ đã dừng.";
+  if (quizStatus === "exited") return "Bài làm đã kết thúc do thoát khỏi bài kiểm tra. Không thể tiếp tục lượt này.";
+  if (quizStatus === "time_up") return "Hết giờ! Hệ thống đã tự động nộp bài.";
+  if (quizStatus === "submitted") return "Bài đã được nộp. Đồng hồ đã dừng.";
   if (quizTimeRemaining <= 60) return "Còn 1 phút! Hãy hoàn tất và nộp bài.";
   if (quizTimeRemaining <= 300) return `Còn ${Math.ceil(quizTimeRemaining / 60)} phút. Hãy chú ý thời gian.`;
   return "Bài sẽ tự động kết thúc khi đồng hồ về 00:00.";
@@ -1104,7 +1232,7 @@ function renderExercisePage(lesson) {
       </header>
       <div id="quizContainer">${renderQuiz(lesson)}</div>
     </section>`;
-  if (quizStarted) updateQuizTimerDisplay();
+  if (quizStatus === "in_progress") updateQuizTimerDisplay();
 }
 
 function updateSimulation(container = document.querySelector(".simulation-card")) {
@@ -1186,6 +1314,22 @@ function renderProgress() {
   }).join("");
 }
 
+function refreshProgressViews() {
+  renderHome();
+  renderLessons();
+  if (currentPage === "progress") renderProgress();
+  if (!currentLesson) return;
+  const lessonPageDetails = {
+    lesson: ["#lessonDetail", "lessonHeading"],
+    theory: ["#theoryDetail", "theoryPageTitle"],
+    exercises: ["#exerciseDetail", "exercisePageTitle"]
+  };
+  const details = lessonPageDetails[currentPage];
+  if (!details) return;
+  const banner = document.querySelector(`${details[0]} .lesson-banner`);
+  if (banner) banner.outerHTML = renderLessonBanner(currentLesson, details[1]);
+}
+
 function setActiveNavigation(page) {
   const selectedPage = ["lesson", "theory", "exercises"].includes(page) ? "lessons" : page;
   document.querySelectorAll("[data-page]").forEach(button => {
@@ -1198,26 +1342,56 @@ function setActiveNavigation(page) {
   });
 }
 
-function initializeLesson(lesson) {
-  if (currentLesson && currentLesson.id === lesson.id) return;
-  if (quizStarted) submitQuiz();
-  stopMotion();
+function resetQuizStateForLesson(lesson) {
   stopQuizTimer();
-  currentLesson = lesson;
-  quizAnswers = {
-    multipleChoice: Array(lesson.questions.length).fill(null),
-    trueFalse: lesson.trueFalse.map(group => Array(group.statements.length).fill(null)),
-    shortAnswer: Array(lesson.shortAnswer.length).fill("")
-  };
+  quizAnswers = createEmptyQuizAnswers(lesson);
   quizScore = null;
-  quizStarted = false;
-  quizTimedOut = false;
+  quizStatus = "not_started";
+  quizEndReason = null;
   quizTimeRemaining = QUIZ_DURATION_SECONDS;
   quizStartedAt = null;
   quizElapsedSeconds = 0;
+  quizAttemptId = null;
+  const savedAttempt = quizAttemptRecords[lesson.id];
+  if (savedAttempt) restoreQuizAttempt(lesson, savedAttempt);
+  if (quizStatus === "in_progress") {
+    const recoveredStatus = Date.now() >= quizStartedAt + QUIZ_DURATION_SECONDS * 1000 ? "time_up" : "exited";
+    finishQuiz(recoveredStatus, "recovered_after_reload", { render: false });
+  }
+  if (currentLesson && currentLesson.id === lesson.id && currentPage === "exercises") {
+    const container = document.querySelector("#quizContainer");
+    if (container) {
+      container.innerHTML = renderQuiz(lesson);
+      if (quizStatus === "in_progress") updateQuizTimerDisplay();
+    }
+  }
+}
+
+function resetQuizStateForCurrentOwner() {
+  if (currentLesson) {
+    resetQuizStateForLesson(currentLesson);
+    return;
+  }
+  stopQuizTimer();
+  quizAnswers = { multipleChoice: [], trueFalse: [], shortAnswer: [] };
+  quizScore = null;
+  quizStatus = "not_started";
+  quizEndReason = null;
+  quizTimeRemaining = QUIZ_DURATION_SECONDS;
+  quizStartedAt = null;
+  quizElapsedSeconds = 0;
+  quizAttemptId = null;
+}
+
+function initializeLesson(lesson) {
+  if (currentLesson && currentLesson.id === lesson.id) return;
+  if (quizStatus === "in_progress") finishQuiz("exited", "navigation", { render: false });
+  stopMotion();
+  currentLesson = lesson;
+  currentPage = null;
+  resetQuizStateForLesson(lesson);
   progress.recent = [lesson.id, ...progress.recent.filter(recentId => recentId !== lesson.id)].slice(0, 5);
   saveProgress();
-  currentPage = null;
 }
 
 function activatePage(page, scrollToTop = true) {
@@ -1249,7 +1423,21 @@ function navigateToHash(hash) {
     renderCurrentRoute();
     return;
   }
+  finishQuizWhenLeaving(hash, "navigation");
   window.location.hash = hash;
+}
+
+function finishQuizWhenLeaving(nextHash, reason) {
+  if (quizStatus !== "in_progress" || currentPage !== "exercises" || !currentLesson) return;
+  const parts = nextHash.slice(1).split("/");
+  const staysOnCurrentQuiz = parts[0] === "lesson" &&
+    parts[1] === encodeURIComponent(currentLesson.id) && parts[2] === "exercises";
+  if (!staysOnCurrentQuiz) finishQuiz("exited", reason, { focus: false });
+}
+
+function handleRouteChange() {
+  finishQuizWhenLeaving(window.location.hash, "browser_navigation");
+  renderCurrentRoute();
 }
 
 function renderCurrentRoute() {
@@ -1304,6 +1492,138 @@ function openLesson(id) {
   navigateToHash(lessonRoute(lesson));
 }
 
+function createEmptyQuizAnswers(lesson) {
+  return {
+    multipleChoice: Array(lesson.questions.length).fill(null),
+    trueFalse: lesson.trueFalse.map(group => Array(group.statements.length).fill(null)),
+    shortAnswer: Array(lesson.shortAnswer.length).fill("")
+  };
+}
+
+function reportQuizStorageError(message, error) {
+  console.error(message, error);
+  if (quizStorageWarningShown) return;
+  quizStorageWarningShown = true;
+  showNotice("Không thể lưu lượt làm bài vào trình duyệt. Kết quả vẫn còn trong trang hiện tại.");
+}
+
+function loadQuizAttemptRecords(accountId) {
+  let serialized;
+  const key = getQuizAttemptsStorageKey(accountId);
+  quizAttemptStorageWritable = true;
+  try {
+    serialized = localStorage.getItem(key);
+  } catch (error) {
+    quizAttemptStorageWritable = false;
+    reportQuizStorageError("Không thể đọc lượt làm bài đã lưu.", error);
+    return {};
+  }
+  if (!serialized) return {};
+  try {
+    const records = JSON.parse(serialized);
+    if (records && typeof records === "object" && !Array.isArray(records)) return records;
+    throw new Error("Dữ liệu lượt làm bài không đúng định dạng.");
+  } catch (error) {
+    quizAttemptStorageWritable = false;
+    reportQuizStorageError("Không thể đọc dữ liệu lượt làm bài.", error);
+    return {};
+  }
+}
+
+function getQuizAttemptOwnerId(account = currentAccount) {
+  return account ? account.id : "guest";
+}
+
+function restoreQuizAttempt(lesson, record) {
+  if (!record || typeof record !== "object") {
+    reportQuizStorageError("Lượt làm bài đã lưu không hợp lệ.", new Error(`Bài ${lesson.id}`));
+    return;
+  }
+  const allowedStatuses = ["in_progress", "submitted", "exited", "time_up"];
+  const answers = record.answers;
+  const validAnswers = answers &&
+    Array.isArray(answers.multipleChoice) && answers.multipleChoice.length === lesson.questions.length &&
+    Array.isArray(answers.trueFalse) && answers.trueFalse.length === lesson.trueFalse.length &&
+    answers.trueFalse.every((group, index) => Array.isArray(group) &&
+      group.length === lesson.trueFalse[index].statements.length) &&
+    Array.isArray(answers.shortAnswer) && answers.shortAnswer.length === lesson.shortAnswer.length;
+  const validGrade = record.status === "in_progress"
+    ? record.graded === false && record.score === null
+    : record.graded === true && Number.isFinite(record.score);
+  if (!allowedStatuses.includes(record.status) || !validAnswers ||
+      typeof record.attemptId !== "string" || !Number.isFinite(record.startedAt) ||
+      !Number.isFinite(record.elapsedSeconds) || !Number.isFinite(record.timeRemaining) || !validGrade) {
+    reportQuizStorageError("Lượt làm bài đã lưu không hợp lệ.", new Error(`Bài ${lesson.id}`));
+    return;
+  }
+  const validMultipleChoice = answers.multipleChoice.every((answer, index) =>
+    answer === null || (Number.isInteger(answer) && answer >= 0 && answer < lesson.questions[index].options.length));
+  const validTrueFalse = answers.trueFalse.every(group =>
+    group.every(answer => answer === null || typeof answer === "boolean"));
+  const validShortAnswers = answers.shortAnswer.every(answer => typeof answer === "string");
+  if (!validMultipleChoice || !validTrueFalse || !validShortAnswers) {
+    reportQuizStorageError("Đáp án trong lượt làm đã lưu không hợp lệ.", new Error(`Bài ${lesson.id}`));
+    return;
+  }
+  quizAnswers = {
+    multipleChoice: [...answers.multipleChoice],
+    trueFalse: answers.trueFalse.map(group => [...group]),
+    shortAnswer: [...answers.shortAnswer]
+  };
+  quizAttemptId = record.attemptId;
+  quizStatus = record.status;
+  quizScore = Number.isFinite(record.score) ? record.score : null;
+  quizStartedAt = record.startedAt;
+  quizElapsedSeconds = Math.max(0, Math.min(QUIZ_DURATION_SECONDS, Math.floor(record.elapsedSeconds)));
+  quizTimeRemaining = Math.max(0, Math.min(QUIZ_DURATION_SECONDS, Math.floor(record.timeRemaining)));
+  quizEndReason = record.endReason || null;
+}
+
+function persistQuizAttempt() {
+  if (!currentLesson || !quizAttemptId || !quizAttemptStorageWritable) return;
+  const record = {
+    attemptId: quizAttemptId,
+    lessonId: currentLesson.id,
+    status: quizStatus,
+    answers: {
+      multipleChoice: [...quizAnswers.multipleChoice],
+      trueFalse: quizAnswers.trueFalse.map(group => [...group]),
+      shortAnswer: [...quizAnswers.shortAnswer]
+    },
+    startedAt: quizStartedAt,
+    endedAt: quizStatus === "in_progress" ? null : Date.now(),
+    elapsedSeconds: quizElapsedSeconds,
+    timeRemaining: quizTimeRemaining,
+    endReason: quizEndReason,
+    score: quizScore,
+    graded: quizScore !== null
+  };
+  quizAttemptRecords[currentLesson.id] = record;
+  try {
+    localStorage.setItem(
+      `${QUIZ_ATTEMPTS_STORAGE_KEY_PREFIX}${encodeURIComponent(getQuizAttemptOwnerId())}`,
+      JSON.stringify(quizAttemptRecords)
+    );
+  } catch (error) {
+    quizAttemptStorageWritable = false;
+    reportQuizStorageError("Không thể lưu lượt làm bài.", error);
+  }
+}
+
+function clearSavedQuizAttempt(lessonId) {
+  delete quizAttemptRecords[lessonId];
+  if (!quizAttemptStorageWritable) return;
+  try {
+    localStorage.setItem(
+      `${QUIZ_ATTEMPTS_STORAGE_KEY_PREFIX}${encodeURIComponent(getQuizAttemptOwnerId())}`,
+      JSON.stringify(quizAttemptRecords)
+    );
+  } catch (error) {
+    quizAttemptStorageWritable = false;
+    reportQuizStorageError("Không thể xóa lượt làm bài cũ.", error);
+  }
+}
+
 function stopQuizTimer() {
   if (quizTimerInterval !== null) window.clearInterval(quizTimerInterval);
   quizTimerInterval = null;
@@ -1311,37 +1631,43 @@ function stopQuizTimer() {
 }
 
 function startQuiz() {
-  if (!currentLesson || quizStarted || quizScore !== null) return;
+  if (!currentLesson || quizStatus !== "not_started") return;
+  quizAnswers = createEmptyQuizAnswers(currentLesson);
+  quizScore = null;
+  quizStatus = "in_progress";
+  quizEndReason = null;
   stopQuizTimer();
   quizTimeRemaining = QUIZ_DURATION_SECONDS;
-  quizTimedOut = false;
   quizStartedAt = Date.now();
   quizDeadline = quizStartedAt + QUIZ_DURATION_SECONDS * 1000;
   quizElapsedSeconds = 0;
-  quizStarted = true;
+  quizAttemptId = `${quizStartedAt}-${Math.random().toString(36).slice(2)}`;
+  persistQuizAttempt();
   document.querySelector("#quizContainer").innerHTML = renderQuiz(currentLesson);
   updateQuizTimerDisplay();
   document.querySelector("#quizTitle").focus();
   quizTimerInterval = window.setInterval(() => {
-    if (!quizStarted || quizDeadline === null) {
+    if (quizStatus !== "in_progress" || quizDeadline === null) {
       stopQuizTimer();
       return;
     }
     quizTimeRemaining = Math.max(0, Math.ceil((quizDeadline - Date.now()) / 1000));
     updateQuizTimerDisplay();
-    if (quizTimeRemaining === 0) submitQuiz(true);
+    if (quizTimeRemaining === 0) finishQuiz("time_up", "timer");
   }, 1000);
 }
 
-function submitQuiz(timedOut = false) {
-  if (!currentLesson || !quizStarted || quizScore !== null) return;
-  quizElapsedSeconds = timedOut
+function finishQuiz(status, reason, { render = true, focus = false } = {}) {
+  if (!currentLesson || quizStatus !== "in_progress" ||
+      !["submitted", "exited", "time_up"].includes(status)) return false;
+  const finishedAt = Date.now();
+  quizElapsedSeconds = status === "time_up"
     ? QUIZ_DURATION_SECONDS
-    : Math.min(QUIZ_DURATION_SECONDS, Math.floor((Date.now() - quizStartedAt) / 1000));
+    : Math.min(QUIZ_DURATION_SECONDS, Math.floor((finishedAt - quizStartedAt) / 1000));
+  quizTimeRemaining = Math.max(0, QUIZ_DURATION_SECONDS - quizElapsedSeconds);
+  quizStatus = status;
+  quizEndReason = reason;
   stopQuizTimer();
-  quizStartedAt = null;
-  quizStarted = false;
-  quizTimedOut = timedOut;
 
   const multipleChoiceScore = currentLesson.questions.reduce((score, question, index) =>
     score + (question.correct === quizAnswers.multipleChoice[index] ? 1 : 0), 0);
@@ -1355,34 +1681,44 @@ function submitQuiz(timedOut = false) {
   const maxRawScore = currentLesson.questions.length + currentLesson.trueFalse.length + currentLesson.shortAnswer.length;
   const rawScore = multipleChoiceScore + trueFalseScore + shortAnswerScore;
   quizScore = Math.round((rawScore / maxRawScore) * 100) / 10;
-  if (!progress.completed.includes(currentLesson.id)) progress.completed.push(currentLesson.id);
-  const previousBest = progress.bestScores[currentLesson.id] || 0;
-  progress.bestScores[currentLesson.id] = Math.max(previousBest, quizScore);
-  saveProgress();
-  document.querySelector("#quizContainer").innerHTML = renderQuiz(currentLesson);
-  renderHome();
-  renderLibraryProgress();
-  if (document.querySelector("#progressPage").classList.contains("active")) renderProgress();
-  document.querySelector("#quizResultTitle").focus();
-  if (timedOut && !document.querySelector("#exercisePage").classList.contains("active")) {
+  if (status !== "exited") {
+    if (!progress.completed.includes(currentLesson.id)) progress.completed.push(currentLesson.id);
+    const previousBest = progress.bestScores[currentLesson.id] || 0;
+    progress.bestScores[currentLesson.id] = Math.max(previousBest, quizScore);
+    saveProgress();
+  }
+  persistQuizAttempt();
+  if (status !== "exited") {
+    renderHome();
+    renderLibraryProgress();
+    if (document.querySelector("#progressPage").classList.contains("active")) renderProgress();
+  }
+  if (render && currentPage === "exercises") {
+    document.querySelector("#quizContainer").innerHTML = renderQuiz(currentLesson);
+    if (focus) document.querySelector("#quizResultTitle").focus();
+  }
+  if (status === "time_up" && currentPage !== "exercises") {
     showNotice(`Hết giờ. Kết quả bài tập: ${formatNumber(quizScore)}/10 điểm.`);
   }
+  return true;
+}
+
+function submitQuiz() {
+  finishQuiz("submitted", "manual_submission", { focus: true });
 }
 
 function resetQuiz() {
-  if (!currentLesson || quizScore === null) return;
+  if (!currentLesson || quizStatus === "in_progress" || quizScore === null) return;
   stopQuizTimer();
-  quizAnswers = {
-    multipleChoice: Array(currentLesson.questions.length).fill(null),
-    trueFalse: currentLesson.trueFalse.map(group => Array(group.statements.length).fill(null)),
-    shortAnswer: Array(currentLesson.shortAnswer.length).fill("")
-  };
+  clearSavedQuizAttempt(currentLesson.id);
+  quizAnswers = createEmptyQuizAnswers(currentLesson);
   quizScore = null;
-  quizStarted = false;
-  quizTimedOut = false;
+  quizStatus = "not_started";
+  quizEndReason = null;
   quizTimeRemaining = QUIZ_DURATION_SECONDS;
   quizStartedAt = null;
   quizElapsedSeconds = 0;
+  quizAttemptId = null;
   document.querySelector("#quizContainer").innerHTML = renderQuiz(currentLesson);
   document.querySelector("[data-start-quiz]").focus();
 }
@@ -1489,6 +1825,9 @@ document.addEventListener("click", event => {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
 
+  const routeLink = target.closest('a[href^="#"]');
+  if (routeLink) finishQuizWhenLeaving(routeLink.hash, "navigation");
+
   const authHome = target.closest("[data-auth-home]");
   if (authHome) {
     event.preventDefault();
@@ -1563,9 +1902,10 @@ document.addEventListener("click", event => {
     startQuiz();
     return;
   }
-  if (option && quizScore === null && currentLesson) {
+  if (option && quizStatus === "in_progress" && currentLesson) {
     const questionIndex = Number(option.dataset.questionIndex);
     quizAnswers.multipleChoice[questionIndex] = Number(option.dataset.optionIndex);
+    persistQuizAttempt();
     document.querySelectorAll(`[data-question-index="${questionIndex}"]`).forEach(button => {
       const selected = button.dataset.optionIndex === String(quizAnswers.multipleChoice[questionIndex]);
       button.classList.toggle("selected", selected);
@@ -1577,11 +1917,12 @@ document.addEventListener("click", event => {
     return;
   }
   const trueFalseOption = target.closest("[data-tf-option]");
-  if (trueFalseOption && quizScore === null && currentLesson) {
+  if (trueFalseOption && quizStatus === "in_progress" && currentLesson) {
     const groupIndex = Number(trueFalseOption.dataset.groupIndex);
     const statementIndex = Number(trueFalseOption.dataset.statementIndex);
     const answer = trueFalseOption.dataset.tfValue === "true";
     quizAnswers.trueFalse[groupIndex][statementIndex] = answer;
+    persistQuizAttempt();
     document.querySelectorAll(`[data-group-index="${groupIndex}"][data-statement-index="${statementIndex}"]`).forEach(button => {
       const selected = button.dataset.tfValue === String(answer);
       button.classList.toggle("selected", selected);
@@ -1598,6 +1939,14 @@ document.addEventListener("click", event => {
   }
   if (target.closest("[data-retry-quiz]")) {
     resetQuiz();
+    return;
+  }
+  if (target.closest("[data-view-results]")) {
+    const resultTitle = document.querySelector("#quizResultTitle");
+    if (resultTitle) {
+      resultTitle.scrollIntoView({ behavior: "smooth", block: "start" });
+      resultTitle.focus();
+    }
     return;
   }
   if (target.closest("[data-simulation-play]")) toggleMotion();
@@ -1621,8 +1970,9 @@ document.addEventListener("input", event => {
     }
   }
   if (target instanceof HTMLInputElement && target.matches("[data-sim-input]")) updateSimulation(target.closest(".simulation-card"));
-  if (target instanceof HTMLInputElement && target.matches("[data-short-answer-index]") && quizScore === null) {
+  if (target instanceof HTMLInputElement && target.matches("[data-short-answer-index]") && quizStatus === "in_progress") {
     quizAnswers.shortAnswer[Number(target.dataset.shortAnswerIndex)] = target.value;
+    persistQuizAttempt();
     const status = document.querySelector("#quizStatus");
     status.textContent = "";
     status.classList.remove("error");
@@ -1631,6 +1981,17 @@ document.addEventListener("input", event => {
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && motionState === "running") stopMotion();
+  if (document.hidden && quizStatus === "in_progress") {
+    finishQuiz("exited", "page_hidden", { focus: false });
+  }
+});
+
+window.addEventListener("pagehide", () => {
+  if (quizStatus === "in_progress") finishQuiz("exited", "pagehide", { render: false });
+});
+
+window.addEventListener("beforeunload", () => {
+  if (quizStatus === "in_progress") finishQuiz("exited", "beforeunload", { render: false });
 });
 
 document.querySelector("#loginForm").addEventListener("submit", async event => {
@@ -1664,5 +2025,8 @@ document.querySelector("#authDialog").addEventListener("keydown", event => {
 
 renderFilters();
 initializeAuth();
-window.addEventListener("hashchange", renderCurrentRoute);
+warnAboutUnassignedLegacyData();
+window.addEventListener("hashchange", handleRouteChange);
+window.addEventListener("popstate", handleRouteChange);
+window.addEventListener("storage", handleStorageChange);
 renderCurrentRoute();
