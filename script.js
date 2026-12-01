@@ -37,6 +37,9 @@ physicsLessons.forEach(lesson => {
         }
         item.illustration = bank.illustrations[illustrationId];
       }
+      if (bank.difficultyBySource) {
+        item.difficulty = bank.difficultyBySource[sourceNumber];
+      }
       return item;
     })
   ];
@@ -62,6 +65,23 @@ physicsLessons.forEach(lesson => {
       new Set(lesson.questions.map(question => question.question)).size !== 30 ||
       lesson.questions.some(question => question.options.length !== 4))) {
     throw new Error(`Bài ${lesson.id} phải có 30 câu ABCD không trùng số hoặc nội dung.`);
+  }
+  if (bank.difficultyTargets) {
+    const difficultyLevels = Object.keys(bank.difficultyTargets);
+    const difficultyCounts = lesson.questions.reduce((counts, question) => {
+      if (difficultyLevels.includes(question.difficulty)) {
+        counts[question.difficulty] += 1;
+      }
+      return counts;
+    }, Object.fromEntries(difficultyLevels.map(level => [level, 0])));
+    const targetCount = Object.values(bank.difficultyTargets).reduce((total, count) => total + count, 0);
+    const hasCompleteDifficultyMap = bank.difficultyBySource &&
+      Object.keys(bank.difficultyBySource).length === sourceNumbers.size &&
+      lesson.questions.every(question => difficultyLevels.includes(question.difficulty));
+    if (!hasCompleteDifficultyMap || targetCount !== lesson.questions.length ||
+        difficultyLevels.some(level => difficultyCounts[level] !== bank.difficultyTargets[level])) {
+      throw new Error(`Phân bố độ khó của bài ${lesson.id} không đúng mục tiêu.`);
+    }
   }
 });
 const categories = ["Tất cả", ...new Set(physicsLessons.map(lesson => lesson.category))];

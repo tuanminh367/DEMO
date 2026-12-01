@@ -218,37 +218,74 @@ const physicsQuizExtensions = {
   },
   "speed-velocity": {
     multipleChoiceOnly: true,
+    difficultyTargets: { easy: 9, medium: 15, hard: 6 },
+    difficultyBySource: {
+      1: "easy", 5: "easy", 10: "easy", 14: "easy", 19: "easy",
+      103: "easy", 104: "easy", 109: "easy", 110: "easy",
+      41: "medium", 51: "medium", 54: "medium", 64: "medium",
+      71: "medium", 77: "medium", 90: "medium", 93: "medium",
+      101: "medium", 102: "medium", 105: "medium", 106: "medium",
+      107: "medium", 108: "medium", 112: "medium",
+      55: "hard", 91: "hard", 98: "hard", 100: "hard",
+      111: "hard", 113: "hard"
+    },
+    illustrations: {
+      graph1: `<figure class="quiz-illustration quiz-graph">
+        <img class="quiz-graph-image" src="assets/bai5/do-thi-1.png" alt="Đồ thị 1: quãng đường d theo thời gian t, tăng đều từ 0 m tại 0 s đến 12 m tại 6 s" loading="lazy">
+        <figcaption>Đồ thị 1 · Chuyển động đều</figcaption>
+      </figure>`,
+      graph2: `<figure class="quiz-illustration quiz-graph">
+        <img class="quiz-graph-image" src="assets/bai5/do-thi-2.png" alt="Đồ thị 2: quãng đường d theo thời gian t, vật đi từ 0 đến 6 m trong 2 s, đứng yên đến 4 s, đi đến 12 m ở 6 s rồi đứng yên đến 8 s" loading="lazy">
+        <figcaption>Đồ thị 2 · Có giai đoạn đứng yên</figcaption>
+      </figure>`,
+      graph3: `<figure class="quiz-illustration quiz-graph">
+        <img class="quiz-graph-image" src="assets/bai5/do-thi-3.png" alt="Đồ thị 3: tọa độ x theo thời gian t, đi từ 0 m lên 8 m, đứng yên từ 2 đến 4 s rồi trở về 0 m lúc 8 s" loading="lazy">
+        <figcaption>Đồ thị 3 · Chuyển động đổi chiều</figcaption>
+      </figure>`,
+      graph4: `<figure class="quiz-illustration quiz-graph">
+        <img class="quiz-graph-image" src="assets/bai5/do-thi-4.png" alt="Đồ thị 4: vận tốc không đổi 3 m/s trong khoảng thời gian 0 đến 8 s" loading="lazy">
+        <figcaption>Đồ thị 4 · Vận tốc không đổi</figcaption>
+      </figure>`,
+      graph5: `<figure class="quiz-illustration quiz-graph">
+        <img class="quiz-graph-image" src="assets/bai5/do-thi-5.png" alt="Đồ thị 5: vận tốc tăng từ 0 lên 4 m/s tại 4 s rồi giảm về 0 m/s tại 8 s" loading="lazy">
+        <figcaption>Đồ thị 5 · Vận tốc thay đổi</figcaption>
+      </figure>`,
+      graph6: `<figure class="quiz-illustration quiz-graph">
+        <img class="quiz-graph-image" src="assets/bai5/do-thi-6.png" alt="Đồ thị 6: vận tốc 4 m/s đến 2 s, giảm về 0 tại 4 s, âm đến 6 s rồi không đổi ở −2 m/s đến 8 s" loading="lazy">
+        <figcaption>Đồ thị 6 · Chuyển động có đổi chiều</figcaption>
+      </figure>`
+    },
     multipleChoice: [
-      ["Một vật đi được quãng đường 150 m trong 10 s. Tốc độ trung bình là", ["20 m/s", "7,5 m/s", "18 m/s", "15 m/s"], 3, "v = 150/10 = 15 m/s.", 21],
-      ["Một vật đi được 240 m trong 20 s. Tốc độ trung bình là", ["6 m/s", "14,4 m/s", "17 m/s", "12 m/s"], 3, "v = 240/20 = 12 m/s.", 22],
-      ["Một vật đi được 600 m trong 30 s. Tốc độ trung bình là", ["10 m/s", "20 m/s", "24 m/s", "25 m/s"], 1, "v = 600/30 = 20 m/s.", 23],
-      ["Một vật đi được 900 m trong 60 s. Tốc độ trung bình là", ["20 m/s", "18 m/s", "7,5 m/s", "15 m/s"], 3, "v = 900/60 = 15 m/s.", 24],
-      ["Một vật đi được 1,2 m trong 0,2 s. Tốc độ trung bình là", ["7,2 m/s", "11 m/s", "6 m/s", "3 m/s"], 2, "v = 1,2/0,2 = 6 m/s.", 25],
-      ["Một vật đi được 3600 m trong 120 s. Tốc độ trung bình là", ["35 m/s", "36 m/s", "30 m/s", "15 m/s"], 2, "v = 3600/120 = 30 m/s.", 26],
-      ["Một vật đi được 500 m trong 25 s. Tốc độ trung bình là", ["20 m/s", "25 m/s", "10 m/s", "24 m/s"], 0, "v = 500/25 = 20 m/s.", 27],
-      ["Một vật đi được 2,4 m trong 0,1 s. Tốc độ trung bình là", ["24 m/s", "12 m/s", "28,8 m/s", "29 m/s"], 0, "v = 2,4/0,1 = 24 m/s.", 28],
-      ["Một vật đi được 750 m trong 50 s. Tốc độ trung bình là", ["20 m/s", "15 m/s", "18 m/s", "7,5 m/s"], 1, "v = 750/50 = 15 m/s.", 29],
-      ["Một vật đi được 84 m trong 7 s. Tốc độ trung bình là", ["12 m/s", "14,4 m/s", "17 m/s", "6 m/s"], 0, "v = 84/7 = 12 m/s.", 30],
-      ["Một vật đi được 18 m trong 0,5 s. Tốc độ trung bình là", ["18 m/s", "36 m/s", "41 m/s", "43,2 m/s"], 1, "v = 18/0,5 = 36 m/s.", 31],
-      ["Một vật đi được 1500 m trong 100 s. Tốc độ trung bình là", ["15 m/s", "18 m/s", "7,5 m/s", "20 m/s"], 0, "v = 1500/100 = 15 m/s.", 32],
-      ["Một vật đi được 12 m trong 0,4 s. Tốc độ trung bình là", ["36 m/s", "35 m/s", "15 m/s", "30 m/s"], 3, "v = 12/0,4 = 30 m/s.", 33],
-      ["Một vật đi được 3,6 m trong 0,2 s. Tốc độ trung bình là", ["23 m/s", "9 m/s", "18 m/s", "21,6 m/s"], 2, "v = 3,6/0,2 = 18 m/s.", 34],
-      ["Một vật đi được 420 m trong 35 s. Tốc độ trung bình là", ["12 m/s", "14,4 m/s", "17 m/s", "6 m/s"], 0, "v = 420/35 = 12 m/s.", 35],
-      ["Một vật đi được 1000 m trong 40 s. Tốc độ trung bình là", ["25 m/s", "12,5 m/s", "28 m/s", "30 m/s"], 0, "v = 1000/40 = 25 m/s.", 36],
-      ["Một vật đi được 54 m trong 1,5 s. Tốc độ trung bình là", ["18 m/s", "36 m/s", "43,2 m/s", "41 m/s"], 1, "v = 54/1,5 = 36 m/s.", 37],
-      ["Một vật đi được 2 m trong 0,25 s. Tốc độ trung bình là", ["9,6 m/s", "8 m/s", "13 m/s", "4 m/s"], 1, "v = 2/0,25 = 8 m/s.", 38],
-      ["Một vật đi được 270 m trong 15 s. Tốc độ trung bình là", ["9 m/s", "18 m/s", "23 m/s", "21,6 m/s"], 1, "v = 270/15 = 18 m/s.", 39],
-      ["Một vật đi được 4,8 m trong 0,4 s. Tốc độ trung bình là", ["6 m/s", "14,4 m/s", "17 m/s", "12 m/s"], 3, "v = 4,8/0,4 = 12 m/s.", 40],
-      ["Một người đi 80 m về phía Bắc trong 20 s. Vận tốc trung bình có độ lớn và hướng là", ["4 m/s về phía Bắc", "4 m/s về phía Nam", "0,25 m/s về phía Bắc", "16 m/s về phía Bắc"], 0, "Độ dịch chuyển 80 m về Bắc trong 20 s nên vận tốc là 4 m/s về Bắc.", 61],
-      ["Xe đi theo chiều dương, độ dịch chuyển 300 m trong 15 s. Vận tốc trung bình là", ["20 m/s", "−20 m/s", "4,5 m/s", "0,05 m/s"], 0, "v = 300/15 = +20 m/s theo chiều dương.", 62],
-      ["Vật có độ dịch chuyển −120 m trong 10 s. Vận tốc trung bình là", ["12 m/s", "−12 m/s", "−1200 m/s", "0,083 m/s"], 1, "v = −120/10 = −12 m/s.", 63],
-      ["Người đi 40 m về Đông rồi 10 m về Tây trong 10 s. Độ lớn vận tốc trung bình là", ["5 m/s", "3 m/s", "4 m/s", "1 m/s"], 1, "Độ dịch chuyển là 30 m; độ lớn vận tốc trung bình bằng 30/10 = 3 m/s.", 64],
-      ["Xe đi 100 m về Đông rồi 100 m về Tây trong 40 s. Tốc độ trung bình là", ["0 m/s", "2,5 m/s", "5 m/s", "10 m/s"], 2, "Tổng quãng đường là 200 m; tốc độ trung bình bằng 200/40 = 5 m/s.", 65],
-      ["Người đi hết vòng sân tròn dài 400 m trong 100 s. Tốc độ trung bình là", ["0 m/s", "4 m/s", "100 m/s", "400 m/s"], 1, "Tốc độ trung bình bằng quãng đường 400 m chia 100 s, bằng 4 m/s.", 66],
-      ["Với hành trình đi hết một vòng sân rồi về điểm đầu, vận tốc trung bình là", ["4 m/s", "−4 m/s", "0 m/s", "400 m/s"], 2, "Độ dịch chuyển bằng 0 vì vị trí đầu và cuối trùng nhau.", 67],
-      ["Vật chuyển động thẳng theo chiều âm với tốc độ 8 m/s. Vận tốc của vật là", ["8 m/s", "−8 m/s", "0 m/s", "−16 m/s"], 1, "Chiều chuyển động âm nên vận tốc có dấu âm.", 68],
-      ["Xe có vận tốc +12 m/s. Sau 5 s, độ dịch chuyển của xe là", ["+60 m", "−60 m", "+2,4 m", "+17 m"], 0, "Độ dịch chuyển Δx = vΔt = 12 × 5 = +60 m.", 69],
-      ["Vật có vận tốc −3 m/s trong 8 s. Độ dịch chuyển là", ["24 m", "−24 m", "−11 m", "3 m"], 1, "Δx = vΔt = −3 × 8 = −24 m.", 70]
+      ["Đại lượng nào cho biết mức độ nhanh hay chậm của chuyển động mà không xét hướng?", ["Tốc độ", "Độ dịch chuyển", "Vận tốc", "Gia tốc"], 0, "Tốc độ chỉ cho biết độ nhanh hay chậm, không mang thông tin về hướng.", 1],
+      ["Đồng hồ tốc độ trên xe máy thường cho biết", ["Tốc độ trung bình của cả chuyến đi", "Độ dịch chuyển của xe", "Tốc độ tức thời của xe", "Vận tốc trung bình của cả chuyến đi"], 2, "Đồng hồ tốc độ hiển thị tốc độ tức thời, không phải giá trị trung bình của cả chuyến đi.", 5],
+      ["Một vật chuyển động rồi quay lại vị trí ban đầu. Vận tốc trung bình trong toàn bộ hành trình", ["Luôn bằng tốc độ trung bình", "Bằng 0", "Bằng quãng đường chia tổng thời gian", "Không xác định"], 1, "Vị trí cuối trùng vị trí đầu nên độ dịch chuyển bằng 0; vận tốc trung bình bằng độ dịch chuyển chia thời gian.", 10],
+      ["Khi mô tả vận tốc, thông tin nào sau đây là cần thiết?", ["Chỉ độ lớn", "Chỉ thời gian", "Độ lớn và hướng chuyển động", "Chỉ quãng đường"], 2, "Vận tốc là đại lượng vectơ nên cần độ lớn và hướng.", 14],
+      ["Phát biểu nào đúng về tốc độ trung bình và vận tốc trung bình?", ["Chúng luôn bằng nhau", "Tốc độ trung bình có thể âm", "Độ lớn vận tốc trung bình không vượt quá tốc độ trung bình", "Vận tốc trung bình không có hướng"], 2, "Độ lớn độ dịch chuyển không vượt quá quãng đường, nên độ lớn vận tốc trung bình không vượt quá tốc độ trung bình.", 19],
+      ["Một học sinh đi xe đạp 6 km trong 20 phút. Tốc độ trung bình là", ["23 km/h", "18 km/h", "27 km/h", "13,5 km/h"], 1, "20 phút = 1/3 giờ; tốc độ trung bình là 6 ÷ (1/3) = 18 km/h.", 41],
+      ["Một xe chuyển động 2 giờ với tốc độ 50 km/h và 1 giờ với tốc độ 70 km/h. Tốc độ trung bình cả hành trình là", ["56,67 km/h", "42,5025 km/h", "85,005 km/h", "61,67 km/h"], 0, "Tổng quãng đường là 2×50 + 1×70 = 170 km trong 3 giờ; tốc độ trung bình là 170/3 ≈ 56,67 km/h.", 51],
+      ["Một người chạy nửa quãng đường với 4 m/s và nửa còn lại với 6 m/s. Tốc độ trung bình trên cả quãng đường là", ["7,2 m/s", "4,8 m/s", "9,8 m/s", "3,6 m/s"], 1, "Với hai nửa quãng đường bằng nhau, tốc độ trung bình là 2/(1/4 + 1/6) = 4,8 m/s.", 54],
+      ["Một người đi 40 m về Đông rồi 10 m về Tây trong 10 s. Độ lớn vận tốc trung bình là", ["5 m/s", "3 m/s", "4 m/s", "1 m/s"], 1, "Độ dịch chuyển là 40 − 10 = 30 m; độ lớn vận tốc trung bình là 30/10 = 3 m/s.", 64],
+      ["Một người đi 3 km về Đông rồi 4 km về Bắc. Độ lớn độ dịch chuyển là", ["7 km", "5 km", "1 km", "12 km"], 1, "Hai chặng vuông góc nên độ lớn độ dịch chuyển là √(3² + 4²) = 5 km.", 71],
+      ["Hai xe cùng chiều có vận tốc lần lượt +25 m/s và +18 m/s so với mặt đường. Vận tốc xe 1 so với xe 2 là", ["+7 m/s", "−7 m/s", "+43 m/s", "−43 m/s"], 0, "Vận tốc tương đối v₁₂ = v₁ − v₂ = 25 − 18 = +7 m/s.", 77],
+      ["Sông rộng 80 m. Thuyền có vận tốc thành phần vuông góc bờ 4 m/s. Bỏ qua các yếu tố khác, thời gian qua sông là", ["10 s", "20 s", "32 s", "80 s"], 1, "Thời gian qua sông chỉ phụ thuộc thành phần vận tốc vuông góc bờ: t = 80/4 = 20 s.", 90],
+      ["Hai xe chạy cùng chiều với tốc độ 72 km/h và 54 km/h. Tốc độ của xe nhanh so với xe chậm là", ["18 km/h", "36 km/h", "126 km/h", "9 km/h"], 0, "Hai xe cùng chiều nên tốc độ tương đối bằng hiệu: 72 − 54 = 18 km/h.", 93],
+      ["Một xe đi 1/3 thời gian với 30 km/h và 2/3 thời gian còn lại với 60 km/h. Tốc độ trung bình là", ["75 km/h", "37,5 km/h", "55 km/h", "50 km/h"], 3, "Tốc độ trung bình theo các phần thời gian là (1/3)×30 + (2/3)×60 = 50 km/h.", 55],
+      ["Sông rộng 80 m. Thuyền có vận tốc thành phần vuông góc bờ 4 m/s; dòng nước chảy vuông góc với hướng thuyền với tốc độ 3 m/s. Độ dài quỹ đạo thuyền đi được khi qua sông là", ["80 m", "100 m", "120 m", "160 m"], 1, "Thời gian qua sông là 80/4 = 20 s. Tốc độ so với bờ là √(4² + 3²) = 5 m/s, nên quỹ đạo dài 5×20 = 100 m.", 91],
+      ["Một ca nô đi xuôi dòng 40 km rồi ngược dòng trở về. Tốc độ ca nô trong nước yên lặng 15 km/h, dòng nước 5 km/h. Tổng thời gian đi và về là", ["4 giờ", "4 giờ 30 phút", "5 giờ", "6 giờ"], 3, "Tốc độ xuôi dòng là 20 km/h và ngược dòng là 10 km/h; tổng thời gian là 40/20 + 40/10 = 6 giờ. Phương án 6 giờ được bổ sung vì các lựa chọn gốc không có đáp án đúng.", 98],
+      ["Một chiếc thuyền cần sang bờ đối diện theo đường ngắn nhất, trong khi dòng nước chảy song song bờ. Để thuyền cập đúng điểm đối diện, người lái cần", ["Hướng thuyền chếch ngược dòng để triệt tiêu thành phần vận tốc dòng nước", "Hướng thuyền xuôi dòng", "Chỉ tăng tốc độ theo dòng nước", "Để thuyền trôi tự do"], 0, "Cần hướng thuyền chếch ngược dòng để thành phần vận tốc của thuyền theo chiều dòng nước triệt tiêu vận tốc dòng chảy.", 100],
+      ["Dựa vào Đồ thị 1, tốc độ của vật là", ["1 m/s", "2 m/s", "4 m/s", "6 m/s"], 1, "Đồ thị quãng đường–thời gian có độ dốc (12 − 0)/(6 − 0) = 2 m/s.", 101, "graph1"],
+      ["Sau 5 s, vật đi được quãng đường bao nhiêu?", ["5 m", "8 m", "10 m", "12 m"], 2, "Đồ thị 1 là đường thẳng qua (0 s, 0 m) và (6 s, 12 m), nên tại 5 s quãng đường là 10 m.", 102, "graph1"],
+      ["Đồ thị 1 cho thấy vật chuyển động", ["Nhanh dần đều", "Chậm dần đều", "Đều với tốc độ không đổi", "Đứng yên"], 2, "Đồ thị quãng đường–thời gian là đường thẳng có độ dốc không đổi, biểu thị tốc độ không đổi.", 103, "graph1"],
+      ["Ở Đồ thị 2, vật đứng yên trong khoảng thời gian nào?", ["0–2 s", "2–4 s và 6–8 s", "4–6 s", "0–8 s"], 1, "Vật đứng yên khi quãng đường không đổi; đồ thị nằm ngang trong các khoảng 2–4 s và 6–8 s.", 104, "graph2"],
+      ["Tổng quãng đường vật đi được trong 8 s là", ["6 m", "12 m", "18 m", "24 m"], 1, "Quãng đường tăng 6 m từ 0–2 s, không đổi từ 2–4 s, tăng thêm 6 m từ 4–6 s rồi đứng yên đến 8 s; tổng cộng 12 m. Đáp án gốc C = 18 m không khớp đồ thị.", 105, "graph2"],
+      ["Ở Đồ thị 3, trong khoảng 4–8 s, vật", ["Đứng yên", "Chuyển động theo chiều dương", "Chuyển động theo chiều âm", "Đổi chiều hai lần"], 2, "Tọa độ giảm từ 8 m xuống 0 m trong khoảng 4–8 s, nên vật chuyển động theo chiều âm.", 106, "graph3"],
+      ["Tại thời điểm 6 s, tọa độ của vật là", ["0 m", "2 m", "4 m", "8 m"], 2, "Đọc điểm trên Đồ thị 3 tại t = 6 s được tọa độ x = 4 m.", 107, "graph3"],
+      ["Dựa vào Đồ thị 4, trong 8 s vật đi được quãng đường", ["8 m", "16 m", "24 m", "32 m"], 2, "Vận tốc không đổi 3 m/s trong 8 s nên quãng đường là 3×8 = 24 m.", 108, "graph4"],
+      ["Đồ thị 4 biểu diễn chuyển động có", ["Vận tốc không đổi 3 m/s", "Gia tốc không đổi 3 m/s²", "Vận tốc tăng đều", "Vận tốc bằng 0"], 0, "Đường nằm ngang tại v = 3 m/s biểu thị vận tốc không đổi.", 109, "graph4"],
+      ["Dựa vào Đồ thị 5, vận tốc lớn nhất của vật là", ["2 m/s", "3 m/s", "4 m/s", "6 m/s"], 2, "Giá trị cực đại đọc trên Đồ thị 5 là 4 m/s.", 110, "graph5"],
+      ["Trong 0–8 s, quãng đường vật đi được theo Đồ thị 5 là", ["8 m", "12 m", "16 m", "20 m"], 2, "Quãng đường là diện tích dưới đồ thị v–t: hai tam giác, mỗi tam giác có diện tích ½×4×4 = 8 m; tổng 16 m. Đáp án gốc B = 12 m không khớp đồ thị.", 111, "graph5"],
+      ["Dựa vào Đồ thị 6, vật đổi chiều chuyển động tại thời điểm", ["2 s", "4 s", "6 s", "8 s"], 1, "Vận tốc đổi dấu từ dương sang âm khi đi qua 0 tại t = 4 s.", 112, "graph6"],
+      ["Độ dịch chuyển của vật trong 0–8 s theo Đồ thị 6 là", ["+4 m", "+6 m", "+10 m", "+12 m"], 1, "Độ dịch chuyển là diện tích có dấu dưới đồ thị v–t: 8 + 4 − 2 − 4 = +6 m. Tài liệu gốc ghi +8 m nhưng không khớp đồ thị; phương án B được sửa thành +6 m.", 113, "graph6"]
     ],
     trueFalse: [],
     shortAnswer: []
