@@ -19,6 +19,21 @@ const PAGE_IDS = {
   exercises: "exercisePage",
   progress: "progressPage"
 };
+
+function stableQuestionId(lessonId, type, identity) {
+  return `${lessonId}:${type}:${encodeURIComponent(identity)}`;
+}
+
+function assertUniqueQuestionIds(lesson, questions, type) {
+  const ids = new Set();
+  questions.forEach(question => {
+    if (!question.id || ids.has(question.id)) {
+      throw new Error(`Mã câu hỏi ${type} của bài ${lesson.id} không hợp lệ hoặc bị trùng.`);
+    }
+    ids.add(question.id);
+  });
+}
+
 physicsLessons.forEach(lesson => {
   const bank = physicsQuizExtensions[lesson.id];
   if (!bank) throw new Error(`Thiếu bộ câu hỏi cho bài ${lesson.id}.`);
@@ -46,11 +61,31 @@ physicsLessons.forEach(lesson => {
       return item;
     })
   ];
+  lesson.questions.forEach(question => {
+    question.id = question.id || stableQuestionId(
+      lesson.id,
+      "mc",
+      question.sourceNumber === undefined ? question.question : `source-${question.sourceNumber}`
+    );
+  });
+  assertUniqueQuestionIds(lesson, lesson.questions, "trắc nghiệm");
   lesson.trueFalse = bank.trueFalse.map(group => ({
+    id: stableQuestionId(lesson.id, "tf-group", `${group.title}|${group.statements.map(([text]) => text).join("|")}`),
     title: group.title,
-    statements: group.statements.map(([text, answer, explanation]) => ({ text, answer, explanation }))
+    statements: group.statements.map(([text, answer, explanation]) => ({
+      id: stableQuestionId(lesson.id, "tf", `${group.title}|${text}`),
+      text,
+      answer,
+      explanation
+    }))
   }));
-  lesson.shortAnswer = bank.shortAnswer;
+  assertUniqueQuestionIds(lesson, lesson.trueFalse, "nhóm đúng/sai");
+  lesson.trueFalse.forEach(group => assertUniqueQuestionIds(lesson, group.statements, "ý đúng/sai"));
+  lesson.shortAnswer = bank.shortAnswer.map(question => ({
+    ...question,
+    id: stableQuestionId(lesson.id, "short", question.question)
+  }));
+  assertUniqueQuestionIds(lesson, lesson.shortAnswer, "trả lời ngắn");
   const validQuizStructure = bank.multipleChoiceOnly
     ? lesson.questions.length === 30 && lesson.trueFalse.length === 0 && lesson.shortAnswer.length === 0
     : lesson.questions.length === 15 && lesson.trueFalse.length === 3 &&
@@ -95,7 +130,8 @@ let currentPage = null;
 let currentAccount = null;
 let progressOwnerId = null;
 let currentLesson = null;
-let quizAnswers = { multipleChoice: [], trueFalse: [], shortAnswer: [] };
+let quizAnswers = { multipleChoice: {}, trueFalse: {}, shortAnswer: {} };
+let quizQuestionOrder = { multipleChoice: [], trueFalse: [], shortAnswer: [] };
 let quizScore = null;
 let quizStatus = "not_started";
 let quizEndReason = null;
@@ -838,6 +874,90 @@ function isMultipleChoiceOnlyQuiz(lesson) {
   return lesson.questions.length > 0 && lesson.trueFalse.length === 0 && lesson.shortAnswer.length === 0;
 }
 
+function defaultQuizQuestionOrder(lesson) {
+  return {
+    multipleChoice: lesson.questions.map(question => question.id),
+    trueFalse: lesson.trueFalse.map(group => ({
+      groupId: group.id,
+      statementIds: group.statements.map(statement => statement.id)
+    })),
+    shortAnswer: lesson.shortAnswer.map(question => question.id)
+  };
+}
+
+function isSameOrder(left, right) {
+  return left.length === right.length && left.every((item, index) => item === right[index]);
+}
+
+function fisherYatesShuffle(items, previousOrder = []) {
+  const shuffled = [...items];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+  }
+  if (shuffled.length > 1 && isSameOrder(shuffled, previousOrder)) {
+    shuffled.push(shuffled.shift());
+  }
+  return shuffled;
+}
+
+function shuffleQuizQuestionOrder(lesson, previousOrder) {
+  const previous = previousOrder || defaultQuizQuestionOrder(lesson);
+  const previousGroups = new Map(previous.trueFalse.map(group => [group.groupId, group.statementIds]));
+  return {
+    multipleChoice: fisherYatesShuffle(
+      lesson.questions.map(question => question.id),
+      previous.multipleChoice
+    ),
+    trueFalse: fisherYatesShuffle(
+      lesson.trueFalse.map(group => group.id),
+      previous.trueFalse.map(group => group.groupId)
+    ).map(groupId => {
+      const group = lesson.trueFalse.find(item => item.id === groupId);
+      return {
+        groupId,
+        statementIds: fisherYatesShuffle(
+          group.statements.map(statement => statement.id),
+          previousGroups.get(groupId) || []
+        )
+      };
+    }),
+    shortAnswer: fisherYatesShuffle(
+      lesson.shortAnswer.map(question => question.id),
+      previous.shortAnswer
+    )
+  };
+}
+
+function isValidQuestionOrder(lesson, order) {
+  if (!order || typeof order !== "object" || Array.isArray(order)) return false;
+  const defaultOrder = defaultQuizQuestionOrder(lesson);
+  const isExactPermutation = (candidate, expected) =>
+    Array.isArray(candidate) && candidate.length === expected.length &&
+    new Set(candidate).size === expected.length &&
+    candidate.every(id => expected.includes(id));
+  if (!isExactPermutation(order.multipleChoice, defaultOrder.multipleChoice) ||
+      !isExactPermutation(order.shortAnswer, defaultOrder.shortAnswer) ||
+      !Array.isArray(order.trueFalse) || order.trueFalse.length !== defaultOrder.trueFalse.length) {
+    return false;
+  }
+  const groupIds = order.trueFalse.map(group => group && group.groupId);
+  if (!isExactPermutation(groupIds, defaultOrder.trueFalse.map(group => group.groupId))) return false;
+  return order.trueFalse.every(group => {
+    const expected = defaultOrder.trueFalse.find(item => item.groupId === group.groupId);
+    return expected && isExactPermutation(group.statementIds, expected.statementIds);
+  });
+}
+
+function orderedItemsById(items, ids) {
+  const byId = new Map(items.map(item => [item.id, item]));
+  return ids.map(id => {
+    const item = byId.get(id);
+    if (!item) throw new Error(`Không tìm thấy câu hỏi có mã ${id}.`);
+    return item;
+  });
+}
+
 function getQuizAnswerStats(lesson) {
   const stats = { correct: 0, wrong: 0, unanswered: 0, total: 0 };
   const addAnswer = (answered, correct) => {
@@ -846,18 +966,18 @@ function getQuizAnswerStats(lesson) {
     else if (correct) stats.correct += 1;
     else stats.wrong += 1;
   };
-  lesson.questions.forEach((question, index) => {
-    const answer = quizAnswers.multipleChoice[index];
+  lesson.questions.forEach(question => {
+    const answer = quizAnswers.multipleChoice[question.id];
     addAnswer(answer !== null && answer !== undefined, question.correct === answer);
   });
-  lesson.trueFalse.forEach((group, groupIndex) => {
-    group.statements.forEach((statement, statementIndex) => {
-      const answer = quizAnswers.trueFalse[groupIndex][statementIndex];
+  lesson.trueFalse.forEach(group => {
+    group.statements.forEach(statement => {
+      const answer = quizAnswers.trueFalse[statement.id];
       addAnswer(answer !== null && answer !== undefined, statement.answer === answer);
     });
   });
-  lesson.shortAnswer.forEach((question, index) => {
-    const answer = quizAnswers.shortAnswer[index];
+  lesson.shortAnswer.forEach(question => {
+    const answer = quizAnswers.shortAnswer[question.id];
     addAnswer(answer.trim().length > 0, isShortAnswerCorrect(question, answer));
   });
   return stats;
@@ -881,50 +1001,56 @@ function renderQuiz(lesson) {
       </div>`;
   }
 
-  const questions = lesson.questions.map((question, questionIndex) => {
+  const orderedQuestions = orderedItemsById(lesson.questions, quizQuestionOrder.multipleChoice);
+  const orderedTrueFalseGroups = quizQuestionOrder.trueFalse.map(groupOrder => {
+    const [group] = orderedItemsById(lesson.trueFalse, [groupOrder.groupId]);
+    return { ...group, orderedStatements: orderedItemsById(group.statements, groupOrder.statementIds) };
+  });
+  const orderedShortAnswers = orderedItemsById(lesson.shortAnswer, quizQuestionOrder.shortAnswer);
+  const questions = orderedQuestions.map((question, questionIndex) => {
     const options = question.options.map((option, optionIndex) => {
-      const selected = quizAnswers.multipleChoice[questionIndex] === optionIndex;
+      const selected = quizAnswers.multipleChoice[question.id] === optionIndex;
       const correct = quizScore !== null && question.correct === optionIndex;
       const incorrect = quizScore !== null && selected && !correct;
       return `
         <button type="button" class="quiz-option${selected ? " selected" : ""}${correct ? " correct" : ""}${incorrect ? " incorrect" : ""}"
-          data-quiz-option data-question-index="${questionIndex}" data-option-index="${optionIndex}"
+          data-quiz-option data-question-id="${question.id}" data-option-index="${optionIndex}"
           aria-pressed="${selected}" ${quizScore !== null ? "disabled" : ""}>
           <span class="option-letter">${String.fromCharCode(65 + optionIndex)}</span><span>${option}</span>
         </button>`;
     }).join("");
     return `
       <fieldset class="quiz-question" ${quizScore !== null ? "disabled" : ""}>
-        <legend><span>Trắc nghiệm ${question.sourceNumber || questionIndex + 1}</span>${question.question}</legend>
+        <legend><span>Trắc nghiệm ${questionIndex + 1}</span>${question.question}</legend>
         ${question.illustration || ""}
         <div class="quiz-options">${options}</div>
       </fieldset>`;
   }).join("");
-  const trueFalse = lesson.trueFalse.map((group, groupIndex) => `
+  const trueFalse = orderedTrueFalseGroups.map(group => `
     <fieldset class="tf-group" ${quizScore !== null ? "disabled" : ""}>
       <legend>${group.title}</legend>
       <div class="true-false-list">
-        ${group.statements.map((statement, statementIndex) => {
-          const selected = quizAnswers.trueFalse[groupIndex][statementIndex];
+        ${group.orderedStatements.map((statement, statementIndex) => {
+          const selected = quizAnswers.trueFalse[statement.id];
           const buttons = [true, false].map(answer => {
             const isSelected = selected === answer;
             const isCorrect = quizScore !== null && statement.answer === answer;
             const isIncorrect = quizScore !== null && isSelected && !isCorrect;
             return `<button type="button" class="true-false-option${isSelected ? " selected" : ""}${isCorrect ? " correct" : ""}${isIncorrect ? " wrong" : ""}"
-              data-tf-option data-group-index="${groupIndex}" data-statement-index="${statementIndex}" data-tf-value="${answer}"
+              data-tf-option data-statement-id="${statement.id}" data-tf-value="${answer}"
               aria-pressed="${isSelected}" ${quizScore !== null ? "disabled" : ""}>${answer ? "Đúng" : "Sai"}</button>`;
           }).join("");
           return `<div class="true-false-item" role="group" aria-label="${escapeHtml(statement.text)}"><p><strong>${String.fromCharCode(97 + statementIndex)}.</strong> ${statement.text}</p><div class="true-false-options">${buttons}</div></div>`;
         }).join("")}
       </div>
     </fieldset>`).join("");
-  const shortAnswers = lesson.shortAnswer.map((question, index) => {
-    const correct = quizScore !== null && isShortAnswerCorrect(question, quizAnswers.shortAnswer[index]);
+  const shortAnswers = orderedShortAnswers.map((question, index) => {
+    const correct = quizScore !== null && isShortAnswerCorrect(question, quizAnswers.shortAnswer[question.id]);
     return `
       <label class="short-answer-field" for="short-answer-${index}">
         <span><strong>Câu ${index + 1}.</strong> ${question.question}</span>
         <input id="short-answer-${index}" type="number" inputmode="decimal" autocomplete="off"
-          data-short-answer-index="${index}" value="${escapeHtml(quizAnswers.shortAnswer[index])}"
+          data-short-answer-id="${question.id}" value="${escapeHtml(quizAnswers.shortAnswer[question.id])}"
           placeholder="Nhập đáp án bằng số" ${quizScore !== null ? "disabled" : ""}>
         ${quizScore !== null ? `<small class="${correct ? "short-correct" : "short-wrong"}">${correct ? "Chính xác." : `Đáp án tham khảo: ${question.expectedAnswer}`}</small>` : ""}
       </label>`;
@@ -962,14 +1088,14 @@ function renderQuiz(lesson) {
         <div><span>Trạng thái</span><strong>${resultStatus}</strong></div>
       </div>
       <div class="answer-explanations">
-        ${lesson.questions.length ? `<h4>Trắc nghiệm</h4>${lesson.questions.map((question, index) => `<article class="answer-explanation">
-          <strong>Câu ${question.sourceNumber || index + 1}: ${question.options[question.correct]}</strong><p>${question.explanation}</p>
+        ${orderedQuestions.length ? `<h4>Trắc nghiệm</h4>${orderedQuestions.map((question, index) => `<article class="answer-explanation">
+          <strong>Câu ${index + 1}: ${question.options[question.correct]}</strong><p>${question.explanation}</p>
         </article>`).join("")}` : ""}
-        ${lesson.trueFalse.length ? `<h4>Đúng / Sai</h4>${lesson.trueFalse.map((group, groupIndex) => `<article class="answer-explanation">
+        ${orderedTrueFalseGroups.length ? `<h4>Đúng / Sai</h4>${orderedTrueFalseGroups.map(group => `<article class="answer-explanation">
           <strong>${group.title}</strong>
-          <ul>${group.statements.map((statement, statementIndex) => `<li><b>${String.fromCharCode(97 + statementIndex)}. ${statement.answer ? "Đúng" : "Sai"}:</b> ${statement.explanation}</li>`).join("")}</ul>
+          <ul>${group.orderedStatements.map((statement, statementIndex) => `<li><b>${String.fromCharCode(97 + statementIndex)}. ${statement.answer ? "Đúng" : "Sai"}:</b> ${statement.explanation}</li>`).join("")}</ul>
         </article>`).join("")}` : ""}
-        ${lesson.shortAnswer.length ? `<h4>Trả lời ngắn</h4>${lesson.shortAnswer.map((question, index) => `<article class="answer-explanation">
+        ${orderedShortAnswers.length ? `<h4>Trả lời ngắn</h4>${orderedShortAnswers.map((question, index) => `<article class="answer-explanation">
           <strong>Câu ${index + 1}: ${question.expectedAnswer}</strong><p>${question.explanation}</p>
         </article>`).join("")}` : ""}
       </div>
@@ -1345,6 +1471,7 @@ function setActiveNavigation(page) {
 function resetQuizStateForLesson(lesson) {
   stopQuizTimer();
   quizAnswers = createEmptyQuizAnswers(lesson);
+  quizQuestionOrder = defaultQuizQuestionOrder(lesson);
   quizScore = null;
   quizStatus = "not_started";
   quizEndReason = null;
@@ -1373,7 +1500,8 @@ function resetQuizStateForCurrentOwner() {
     return;
   }
   stopQuizTimer();
-  quizAnswers = { multipleChoice: [], trueFalse: [], shortAnswer: [] };
+  quizAnswers = { multipleChoice: {}, trueFalse: {}, shortAnswer: {} };
+  quizQuestionOrder = { multipleChoice: [], trueFalse: [], shortAnswer: [] };
   quizScore = null;
   quizStatus = "not_started";
   quizEndReason = null;
@@ -1494,9 +1622,10 @@ function openLesson(id) {
 
 function createEmptyQuizAnswers(lesson) {
   return {
-    multipleChoice: Array(lesson.questions.length).fill(null),
-    trueFalse: lesson.trueFalse.map(group => Array(group.statements.length).fill(null)),
-    shortAnswer: Array(lesson.shortAnswer.length).fill("")
+    multipleChoice: Object.fromEntries(lesson.questions.map(question => [question.id, null])),
+    trueFalse: Object.fromEntries(lesson.trueFalse.flatMap(group =>
+      group.statements.map(statement => [statement.id, null]))),
+    shortAnswer: Object.fromEntries(lesson.shortAnswer.map(question => [question.id, ""]))
   };
 }
 
@@ -1541,35 +1670,66 @@ function restoreQuizAttempt(lesson, record) {
   }
   const allowedStatuses = ["in_progress", "submitted", "exited", "time_up"];
   const answers = record.answers;
-  const validAnswers = answers &&
-    Array.isArray(answers.multipleChoice) && answers.multipleChoice.length === lesson.questions.length &&
-    Array.isArray(answers.trueFalse) && answers.trueFalse.length === lesson.trueFalse.length &&
+  const defaultOrder = defaultQuizQuestionOrder(lesson);
+  const questionOrder = record.questionOrder === undefined ? defaultOrder : record.questionOrder;
+  const trueFalseLegacyAnswers = Array.isArray(answers && answers.trueFalse) &&
+    answers.trueFalse.length === lesson.trueFalse.length &&
     answers.trueFalse.every((group, index) => Array.isArray(group) &&
-      group.length === lesson.trueFalse[index].statements.length) &&
-    Array.isArray(answers.shortAnswer) && answers.shortAnswer.length === lesson.shortAnswer.length;
+      group.length === lesson.trueFalse[index].statements.length)
+    ? answers.trueFalse.flat()
+    : null;
+  const restoreAnswerMap = (stored, questions, legacyValues = stored) => {
+    if (Array.isArray(stored)) {
+      if (!Array.isArray(legacyValues) || legacyValues.length !== questions.length) return null;
+      return Object.fromEntries(questions.map((question, index) => [question.id, legacyValues[index]]));
+    }
+    if (!stored || typeof stored !== "object" || Array.isArray(stored)) return null;
+    if (!questions.every(question => Object.prototype.hasOwnProperty.call(stored, question.id))) return null;
+    return Object.fromEntries(questions.map(question => [question.id, stored[question.id]]));
+  };
+  const multipleChoiceAnswers = restoreAnswerMap(
+    answers && answers.multipleChoice,
+    lesson.questions
+  );
+  const trueFalseQuestions = lesson.trueFalse.flatMap(group => group.statements);
+  const trueFalseAnswers = restoreAnswerMap(
+    answers && answers.trueFalse,
+    trueFalseQuestions,
+    trueFalseLegacyAnswers
+  );
+  const shortAnswerAnswers = restoreAnswerMap(
+    answers && answers.shortAnswer,
+    lesson.shortAnswer
+  );
+  const validAnswers = multipleChoiceAnswers && trueFalseAnswers && shortAnswerAnswers;
   const validGrade = record.status === "in_progress"
     ? record.graded === false && record.score === null
     : record.graded === true && Number.isFinite(record.score);
   if (!allowedStatuses.includes(record.status) || !validAnswers ||
+      (record.questionOrder !== undefined && !isValidQuestionOrder(lesson, questionOrder)) ||
       typeof record.attemptId !== "string" || !Number.isFinite(record.startedAt) ||
       !Number.isFinite(record.elapsedSeconds) || !Number.isFinite(record.timeRemaining) || !validGrade) {
     reportQuizStorageError("Lượt làm bài đã lưu không hợp lệ.", new Error(`Bài ${lesson.id}`));
     return;
   }
-  const validMultipleChoice = answers.multipleChoice.every((answer, index) =>
-    answer === null || (Number.isInteger(answer) && answer >= 0 && answer < lesson.questions[index].options.length));
-  const validTrueFalse = answers.trueFalse.every(group =>
-    group.every(answer => answer === null || typeof answer === "boolean"));
-  const validShortAnswers = answers.shortAnswer.every(answer => typeof answer === "string");
+  const multipleChoiceById = new Map(lesson.questions.map(question => [question.id, question]));
+  const validMultipleChoice = Object.entries(multipleChoiceAnswers).every(([id, answer]) => {
+    const question = multipleChoiceById.get(id);
+    return question && (answer === null ||
+      (Number.isInteger(answer) && answer >= 0 && answer < question.options.length));
+  });
+  const validTrueFalse = Object.values(trueFalseAnswers).every(answer => answer === null || typeof answer === "boolean");
+  const validShortAnswers = Object.values(shortAnswerAnswers).every(answer => typeof answer === "string");
   if (!validMultipleChoice || !validTrueFalse || !validShortAnswers) {
     reportQuizStorageError("Đáp án trong lượt làm đã lưu không hợp lệ.", new Error(`Bài ${lesson.id}`));
     return;
   }
   quizAnswers = {
-    multipleChoice: [...answers.multipleChoice],
-    trueFalse: answers.trueFalse.map(group => [...group]),
-    shortAnswer: [...answers.shortAnswer]
+    multipleChoice: multipleChoiceAnswers,
+    trueFalse: trueFalseAnswers,
+    shortAnswer: shortAnswerAnswers
   };
+  quizQuestionOrder = questionOrder;
   quizAttemptId = record.attemptId;
   quizStatus = record.status;
   quizScore = Number.isFinite(record.score) ? record.score : null;
@@ -1586,9 +1746,17 @@ function persistQuizAttempt() {
     lessonId: currentLesson.id,
     status: quizStatus,
     answers: {
-      multipleChoice: [...quizAnswers.multipleChoice],
-      trueFalse: quizAnswers.trueFalse.map(group => [...group]),
-      shortAnswer: [...quizAnswers.shortAnswer]
+      multipleChoice: { ...quizAnswers.multipleChoice },
+      trueFalse: { ...quizAnswers.trueFalse },
+      shortAnswer: { ...quizAnswers.shortAnswer }
+    },
+    questionOrder: {
+      multipleChoice: [...quizQuestionOrder.multipleChoice],
+      trueFalse: quizQuestionOrder.trueFalse.map(group => ({
+        groupId: group.groupId,
+        statementIds: [...group.statementIds]
+      })),
+      shortAnswer: [...quizQuestionOrder.shortAnswer]
     },
     startedAt: quizStartedAt,
     endedAt: quizStatus === "in_progress" ? null : Date.now(),
@@ -1630,8 +1798,9 @@ function stopQuizTimer() {
   quizDeadline = null;
 }
 
-function startQuiz() {
+function startQuiz(previousOrder = quizQuestionOrder) {
   if (!currentLesson || quizStatus !== "not_started") return;
+  quizQuestionOrder = shuffleQuizQuestionOrder(currentLesson, previousOrder);
   quizAnswers = createEmptyQuizAnswers(currentLesson);
   quizScore = null;
   quizStatus = "in_progress";
@@ -1669,15 +1838,15 @@ function finishQuiz(status, reason, { render = true, focus = false } = {}) {
   quizEndReason = reason;
   stopQuizTimer();
 
-  const multipleChoiceScore = currentLesson.questions.reduce((score, question, index) =>
-    score + (question.correct === quizAnswers.multipleChoice[index] ? 1 : 0), 0);
-  const trueFalseScore = currentLesson.trueFalse.reduce((total, group, groupIndex) => {
-    const correctCount = group.statements.filter((statement, statementIndex) =>
-      statement.answer === quizAnswers.trueFalse[groupIndex][statementIndex]).length;
+  const multipleChoiceScore = currentLesson.questions.reduce((score, question) =>
+    score + (question.correct === quizAnswers.multipleChoice[question.id] ? 1 : 0), 0);
+  const trueFalseScore = currentLesson.trueFalse.reduce((total, group) => {
+    const correctCount = group.statements.filter(statement =>
+      statement.answer === quizAnswers.trueFalse[statement.id]).length;
     return total + correctCount / group.statements.length;
   }, 0);
-  const shortAnswerScore = currentLesson.shortAnswer.reduce((total, question, index) =>
-    total + (isShortAnswerCorrect(question, quizAnswers.shortAnswer[index]) ? 1 : 0), 0);
+  const shortAnswerScore = currentLesson.shortAnswer.reduce((total, question) =>
+    total + (isShortAnswerCorrect(question, quizAnswers.shortAnswer[question.id]) ? 1 : 0), 0);
   const maxRawScore = currentLesson.questions.length + currentLesson.trueFalse.length + currentLesson.shortAnswer.length;
   const rawScore = multipleChoiceScore + trueFalseScore + shortAnswerScore;
   quizScore = Math.round((rawScore / maxRawScore) * 100) / 10;
@@ -1709,6 +1878,7 @@ function submitQuiz() {
 
 function resetQuiz() {
   if (!currentLesson || quizStatus === "in_progress" || quizScore === null) return;
+  const previousOrder = quizQuestionOrder;
   stopQuizTimer();
   clearSavedQuizAttempt(currentLesson.id);
   quizAnswers = createEmptyQuizAnswers(currentLesson);
@@ -1719,8 +1889,7 @@ function resetQuiz() {
   quizStartedAt = null;
   quizElapsedSeconds = 0;
   quizAttemptId = null;
-  document.querySelector("#quizContainer").innerHTML = renderQuiz(currentLesson);
-  document.querySelector("[data-start-quiz]").focus();
+  startQuiz(previousOrder);
 }
 
 function stopMotion() {
@@ -1903,11 +2072,12 @@ document.addEventListener("click", event => {
     return;
   }
   if (option && quizStatus === "in_progress" && currentLesson) {
-    const questionIndex = Number(option.dataset.questionIndex);
-    quizAnswers.multipleChoice[questionIndex] = Number(option.dataset.optionIndex);
+    const questionId = option.dataset.questionId;
+    quizAnswers.multipleChoice[questionId] = Number(option.dataset.optionIndex);
     persistQuizAttempt();
-    document.querySelectorAll(`[data-question-index="${questionIndex}"]`).forEach(button => {
-      const selected = button.dataset.optionIndex === String(quizAnswers.multipleChoice[questionIndex]);
+    document.querySelectorAll("[data-quiz-option]").forEach(button => {
+      if (button.dataset.questionId !== questionId) return;
+      const selected = button.dataset.optionIndex === String(quizAnswers.multipleChoice[questionId]);
       button.classList.toggle("selected", selected);
       button.setAttribute("aria-pressed", String(selected));
     });
@@ -1918,12 +2088,12 @@ document.addEventListener("click", event => {
   }
   const trueFalseOption = target.closest("[data-tf-option]");
   if (trueFalseOption && quizStatus === "in_progress" && currentLesson) {
-    const groupIndex = Number(trueFalseOption.dataset.groupIndex);
-    const statementIndex = Number(trueFalseOption.dataset.statementIndex);
+    const statementId = trueFalseOption.dataset.statementId;
     const answer = trueFalseOption.dataset.tfValue === "true";
-    quizAnswers.trueFalse[groupIndex][statementIndex] = answer;
+    quizAnswers.trueFalse[statementId] = answer;
     persistQuizAttempt();
-    document.querySelectorAll(`[data-group-index="${groupIndex}"][data-statement-index="${statementIndex}"]`).forEach(button => {
+    document.querySelectorAll("[data-tf-option]").forEach(button => {
+      if (button.dataset.statementId !== statementId) return;
       const selected = button.dataset.tfValue === String(answer);
       button.classList.toggle("selected", selected);
       button.setAttribute("aria-pressed", String(selected));
@@ -1970,8 +2140,8 @@ document.addEventListener("input", event => {
     }
   }
   if (target instanceof HTMLInputElement && target.matches("[data-sim-input]")) updateSimulation(target.closest(".simulation-card"));
-  if (target instanceof HTMLInputElement && target.matches("[data-short-answer-index]") && quizStatus === "in_progress") {
-    quizAnswers.shortAnswer[Number(target.dataset.shortAnswerIndex)] = target.value;
+  if (target instanceof HTMLInputElement && target.matches("[data-short-answer-id]") && quizStatus === "in_progress") {
+    quizAnswers.shortAnswer[target.dataset.shortAnswerId] = target.value;
     persistQuizAttempt();
     const status = document.querySelector("#quizStatus");
     status.textContent = "";
