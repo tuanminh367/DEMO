@@ -838,7 +838,21 @@ function renderLessons() {
   const term = normalizeText(document.querySelector("#lessonSearch").value.trim());
   const filtered = physicsLessons.filter(lesson => {
     const matchesCategory = activeFilter === "Tất cả" || lesson.category === activeFilter;
-    const searchable = normalizeText(`${lesson.title} ${lesson.summary} ${lesson.category} ${lesson.intro}`);
+    const searchable = normalizeText([
+      lesson.title,
+      lesson.summary,
+      lesson.category,
+      lesson.intro,
+      ...lesson.objectives,
+      ...lesson.core.map(item => `${item.title} ${item.text}`),
+      lesson.nature,
+      ...lesson.formulas.map(formula => `${formula.name} ${formula.formula} ${formula.note}`),
+      lesson.practical,
+      lesson.example.problem,
+      ...lesson.example.steps,
+      lesson.example.answer,
+      ...lesson.summaryPoints
+    ].join(" "));
     return matchesCategory && (!term || searchable.includes(term));
   });
   const container = document.querySelector("#allLessons");
@@ -1089,14 +1103,29 @@ function renderQuiz(lesson) {
       </div>
       <div class="answer-explanations">
         ${orderedQuestions.length ? `<h4>Trắc nghiệm</h4>${orderedQuestions.map((question, index) => `<article class="answer-explanation">
-          <strong>Câu ${index + 1}: ${question.options[question.correct]}</strong><p>${question.explanation}</p>
+          <strong>Câu ${index + 1}: ${quizAnswers.multipleChoice[question.id] === null || quizAnswers.multipleChoice[question.id] === undefined
+    ? "Chưa trả lời"
+    : question.options[quizAnswers.multipleChoice[question.id]]}</strong>
+          <p><b>Đáp án của bạn:</b> ${quizAnswers.multipleChoice[question.id] === null || quizAnswers.multipleChoice[question.id] === undefined
+    ? "Chưa trả lời"
+    : question.options[quizAnswers.multipleChoice[question.id]]}</p>
+          <p><b>Đáp án đúng:</b> ${question.options[question.correct]}</p>
+          <p>${question.explanation}</p>
         </article>`).join("")}` : ""}
         ${orderedTrueFalseGroups.length ? `<h4>Đúng / Sai</h4>${orderedTrueFalseGroups.map(group => `<article class="answer-explanation">
           <strong>${group.title}</strong>
-          <ul>${group.orderedStatements.map((statement, statementIndex) => `<li><b>${String.fromCharCode(97 + statementIndex)}. ${statement.answer ? "Đúng" : "Sai"}:</b> ${statement.explanation}</li>`).join("")}</ul>
+          <ul>${group.orderedStatements.map((statement, statementIndex) => {
+            const selected = quizAnswers.trueFalse[statement.id];
+            const selectedText = selected === null || selected === undefined
+              ? "Chưa trả lời"
+              : selected ? "Đúng" : "Sai";
+            return `<li><b>${String.fromCharCode(97 + statementIndex)}.</b> Bạn chọn: ${selectedText}. Đáp án đúng: ${statement.answer ? "Đúng" : "Sai"}. ${statement.explanation}</li>`;
+          }).join("")}</ul>
         </article>`).join("")}` : ""}
         ${orderedShortAnswers.length ? `<h4>Trả lời ngắn</h4>${orderedShortAnswers.map((question, index) => `<article class="answer-explanation">
-          <strong>Câu ${index + 1}: ${question.expectedAnswer}</strong><p>${question.explanation}</p>
+          <strong>Câu ${index + 1}: ${quizAnswers.shortAnswer[question.id].trim() || "Chưa trả lời"}</strong>
+          <p><b>Đáp án đúng:</b> ${question.expectedAnswer}</p>
+          <p>${question.explanation}</p>
         </article>`).join("")}` : ""}
       </div>
     </section>`;
@@ -1419,6 +1448,9 @@ function updateSimulation(container = document.querySelector(".simulation-card")
 function renderProgress() {
   const count = progress.completed.length;
   const percent = progressPercent();
+  document.querySelector("#progressStorageNote").textContent = currentAccount
+    ? "Tiến độ được lưu trên thiết bị này."
+    : "Tiến độ khách chỉ được giữ trong phiên hiện tại. Đăng nhập để lưu tiến độ riêng trên thiết bị này.";
   document.querySelector("#progressSummary").innerHTML = `
     <div class="progress-summary-card">
       <div class="progress-ring" style="--progress: ${percent}"><div class="ring-inner"><strong>${percent}%</strong><span>hoàn thành</span></div></div>
@@ -2151,9 +2183,6 @@ document.addEventListener("input", event => {
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && motionState === "running") stopMotion();
-  if (document.hidden && quizStatus === "in_progress") {
-    finishQuiz("exited", "page_hidden", { focus: false });
-  }
 });
 
 window.addEventListener("pagehide", () => {
